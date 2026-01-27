@@ -358,17 +358,15 @@ export async function signupWithEmailPassword(email, password) {
 export async function sendLoginCode(email) {
   try {
     const memberstack = await waitForSDK();
-    
     if (!memberstack) {
       console.error('[Memberstack] SDK not available for sending login code');
       return { success: false, error: 'SDK not available' };
     }
-    
-    // Method 1: Try sendMemberLoginPasswordlessEmail first (for existing members)
-    let loginError = null;
-    let loginErrorCode = null;
-    
-    if (memberstack.sendMemberLoginPasswordlessEmail && typeof memberstack.sendMemberLoginPasswordlessEmail === 'function') {
+
+    // Only use sendMemberLoginPasswordlessEmail for login
+    // Do NOT fall back to signup method - that's for registration flow
+    if (memberstack.sendMemberLoginPasswordlessEmail && 
+        typeof memberstack.sendMemberLoginPasswordlessEmail === 'function') {
       try {
         const response = await memberstack.sendMemberLoginPasswordlessEmail({ email });
         
@@ -378,150 +376,92 @@ export async function sendLoginCode(email) {
           const errorMessage = response.errors[0]?.message || response.errors[0] || 'Failed to send code';
           const errorCode = response.errors[0]?.code || '';
           
-          // Store error but continue to try signup if member not found
+          // Return user-friendly error for member not found
           if (errorMessage.toLowerCase().includes('not found') || 
-              errorMessage.toLowerCase().includes('does not exist') ||
-              errorCode === 'MEMBER_NOT_FOUND' ||
+              errorMessage.toLowerCase().includes('does not exist') || 
+              errorCode === 'MEMBER_NOT_FOUND' || 
               errorCode === 'passwordless-email-not-found') {
-            loginError = errorMessage;
-            loginErrorCode = errorCode;
-          } else {
-            return { success: false, error: errorMessage };
+            return { 
+              success: false, 
+              error: 'No account found with this email address. Please sign up to continue.' 
+            };
           }
+          
+          return { success: false, error: errorMessage };
         } else {
           // No errors, assume success
           return { success: true };
         }
       } catch (error) {
-        // Extract error message and code - handle different error structures
-        const errorMessage = error.message || (error.errors && error.errors[0]?.message) || error.toString() || 'Failed to send code';
+        const errorMessage = error.message || 
+                            (error.errors && error.errors[0]?.message) || 
+                            error.toString() || 
+                            'Failed to send code';
         const errorCode = error.code || (error.errors && error.errors[0]?.code) || '';
         
-        // If member not found, try signup method
-        // Check for passwordless-email-not-found which means member exists but not configured for passwordless
+        // Check if member not found
         if (errorMessage.toLowerCase().includes('not found') || 
-            errorMessage.toLowerCase().includes('does not exist') ||
-            errorCode === 'MEMBER_NOT_FOUND' ||
+            errorMessage.toLowerCase().includes('does not exist') || 
+            errorCode === 'MEMBER_NOT_FOUND' || 
             errorCode === 'passwordless-email-not-found') {
-          loginError = errorMessage;
-          loginErrorCode = errorCode;
-        } else {
-          // For other errors, still try signup as fallback
-          loginError = errorMessage;
-          loginErrorCode = errorCode;
-        }
-      }
-    }
-    
-    // Method 1b: Try sendMemberSignupPasswordlessEmail (for new members or if login failed with "not found")
-    // This method can work for existing members too - it will send a code if the member exists
-    if (memberstack.sendMemberSignupPasswordlessEmail && typeof memberstack.sendMemberSignupPasswordlessEmail === 'function') {
-      try {
-        const response = await memberstack.sendMemberSignupPasswordlessEmail({ email });
-        
-        if (response && response.data) {
-          return { success: true, data: response.data };
-        } else if (response && response.errors && response.errors.length > 0) {
-          const errorMessage = response.errors[0]?.message || response.errors[0] || 'Failed to send code';
-          const errorCode = response.errors[0]?.code || '';
-          
-          // If both login and signup failed, return the most specific error
-          if (loginError) {
-            return { 
-              success: false, 
-              error: `The email exists in your dashboard but is not set up for passwordless login. Please use email/password login or contact support. Original error: ${loginError}` 
-            };
-          }
-          return { success: false, error: errorMessage };
-        } else if (response === null || response === undefined) {
-          // Null/undefined response might still mean success in some cases
-          return { success: true };
-        } else if (response === true || response === false) {
-          // Boolean response
-          return { success: response };
-        } else {
-          // Any other response structure - assume success if no errors
-          return { success: true };
-        }
-      } catch (error) {
-        const errorMessage = error.message || error.toString() || 'Failed to send code';
-        const errorCode = error.code || '';
-        
-        // If both methods failed, return combined error
-        if (loginError) {
           return { 
             success: false, 
-            error: `Unable to send login code. The email exists but may not be configured for passwordless authentication. Please check Memberstack settings or use an alternative login method.` 
+            error: 'No account found with this email address. Please sign up to continue.' 
           };
         }
+        
         return { success: false, error: errorMessage };
       }
-    } else if (loginError) {
-      // Login failed with "not found" but no signup method available
-      return { 
-        success: false, 
-        error: `The email is not set up for passwordless login. Error: ${loginError}. Please configure passwordless authentication in Memberstack or use an alternative login method.` 
-      };
     }
-    
+
     // Method 2: Check if methods are nested in different structure
     if (memberstack.auth && typeof memberstack.auth === 'object') {
-      if (memberstack.auth.loginWithEmail && typeof memberstack.auth.loginWithEmail === 'function') {
+      if (memberstack.auth.loginWithEmail && 
+          typeof memberstack.auth.loginWithEmail === 'function') {
         try {
           const response = await memberstack.auth.loginWithEmail({ email });
           return { success: true, data: response };
         } catch (error) {
+          if (error.message?.toLowerCase().includes('not found')) {
+            return { 
+              success: false, 
+              error: 'No account found with this email address. Please sign up to continue.' 
+            };
+          }
           return { success: false, error: error.message };
         }
       }
     }
-    
+
     // Method 3: passwordless methods
     if (memberstack.passwordless && typeof memberstack.passwordless === 'object') {
-      if (memberstack.passwordless.sendCode && typeof memberstack.passwordless.sendCode === 'function') {
+      if (memberstack.passwordless.sendCode && 
+          typeof memberstack.passwordless.sendCode === 'function') {
         try {
           await memberstack.passwordless.sendCode({ email });
           return { success: true };
         } catch (error) {
+          if (error.message?.toLowerCase().includes('not found')) {
+            return { 
+              success: false, 
+              error: 'No account found with this email address. Please sign up to continue.' 
+            };
+          }
           return { success: false, error: error.message };
         }
       }
     }
+
+    return { 
+      success: false, 
+      error: 'Passwordless login not available. Please contact support.' 
+    };
     
-    // Method 4: sendMagicLink
-    if (memberstack.sendMagicLink && typeof memberstack.sendMagicLink === 'function') {
-      try {
-        await memberstack.sendMagicLink({ email });
-        return { success: true };
-      } catch (error) {
-        return { success: false, error: error.message };
-      }
-    }
-    
-    // Method 5: Try direct API call if SDK methods don't work
-    try {
-      const response = await fetch('https://api.memberstack.com/v1/auth/passwordless', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-API-KEY': MEMBERSTACK_PUBLIC_KEY
-        },
-        body: JSON.stringify({ email })
-      });
-      
-      if (response.ok) {
-        return { success: true };
-      } else {
-        const errorData = await response.json().catch(() => ({}));
-        return { success: false, error: errorData.message || 'Failed to send code' };
-      }
-    } catch (apiError) {
-      // API call failed, continue to return error
-    }
-    
-    return { success: false, error: 'Login method not available' };
   } catch (error) {
-    return { success: false, error: error.message || 'Unknown error' };
+    return { 
+      success: false, 
+      error: error.message || 'Unknown error' 
+    };
   }
 }
 

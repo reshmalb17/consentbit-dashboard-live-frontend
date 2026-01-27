@@ -21,6 +21,7 @@ import exportIcon from './assets/export-icon.svg';
 import DashboardSkeleton from './components/DashboardSkeleton';
 import './App.css';
 import MemberstackSignup from './components/MemberstackSignup';
+import StarBorder from './components/StarBorder';
 
 // Login route component - uses existing LoginPrompt, redirects to dashboard if authenticated
 function LoginRoute() {

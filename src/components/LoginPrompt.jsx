@@ -8,6 +8,7 @@ import './LoginPrompt.css';
 // Import consent logo and background lines from assets folder
 import consentLogo from '../assets/consent-logo.svg';
 import backgroundLines from '../assets/background-lines.svg';
+import StarBorder from './StarBorder';
 
 export default function LoginPrompt({ setLoginScreen }) {
   const queryClient = useQueryClient();
@@ -263,20 +264,26 @@ export default function LoginPrompt({ setLoginScreen }) {
               )}
 
               <div style={{ marginTop: '16px', textAlign: 'center' }}>
-  <span style={{ fontSize: '14px' }}>
-    Don’t have an account?{' '}
-    <button
-      type="button"
-      onClick={() => setLoginScreen(false)}
-      className="login-link-button"
-      style={{ padding: 0 }}
-    >
-      Sign up
-    </button>
-  </span>
+            
 </div>
 
             </form>
+                <StarBorder color="#0061FF" thickness={1} speed='4s'>
+  <span style={{ color: '#262E84', fontSize: '16px',display:"flex",justifyContent:"space-between" }}>
+    Don’t have an account?{' '}
+    <button
+      type="button"
+      onClick={(e) =>{
+        e.preventDefault();
+         setLoginScreen(false)
+        }}
+      className="login-link-button"
+      style={{ padding: 0,color: '#262E84',  }}
+    >
+      Register Now →
+    </button>
+  </span>
+  </StarBorder>
           </>
         ) : (
         <>

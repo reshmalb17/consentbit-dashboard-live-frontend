@@ -10,6 +10,7 @@ import {
 
 import './LoginPrompt.css';
 import consentLogo from '../assets/consent-logo.svg';
+import StarBorder from './StarBorder';
 
 export default function SignupPrompt({ setLoginScreen }) {
   const queryClient = useQueryClient();
@@ -115,6 +116,7 @@ export default function SignupPrompt({ setLoginScreen }) {
   };
 
   return (
+    
     <div className="login-prompt-container">
       <div className="login-logo">
         <img src={consentLogo} className='logo-image' alt="Logo" />
@@ -124,6 +126,7 @@ export default function SignupPrompt({ setLoginScreen }) {
         <h2 className="login-title">Sign Up</h2>
 
         {step === 'email' ? (
+          <>
           <form onSubmit={handleEmailSubmit} className="login-form">
             <div className="input-wrapper">
                 <input
@@ -148,13 +151,13 @@ export default function SignupPrompt({ setLoginScreen }) {
                 *Please use the same email you used for your Stripe purchase to access the dashboard.
               </p>
             <button type="submit" disabled={isLoading} className="login-button">
-              {isLoading ? 'Sending…' : 'Send verification code'}
+              {isLoading ? 'Sending…' : 'Send verification code.'}
             </button>
  {(
                 <p className="login-inbox-message">Please check your Email Inbox</p>
               )}
             <div style={{ marginTop: '16px', textAlign: 'center' }}>
-  <span style={{ fontSize: '14px' }}>
+  {/* <span style={{ fontSize: '14px' }}>
     Already have an account?{' '}
     <button
       type="button"
@@ -164,10 +167,31 @@ export default function SignupPrompt({ setLoginScreen }) {
     >
       Log in
     </button>
-  </span>
+  </span> */}
 </div>
 
           </form>
+
+           <StarBorder color="#0061FF" thickness={1} speed='4s'>
+  <span style={{ color: '#262E84', fontSize: '16px',display:"flex",justifyContent:"space-between" }}>
+   Already have an account?{' '}
+    <button
+      type="button"
+      onClick={(e) =>{
+        e.preventDefault();
+         setLoginScreen(true)
+        }}
+      className="login-link-button"
+      style={{ padding: 0,color: '#262E84',  }}
+    >
+      Login Now →
+    </button>
+  </span>
+  </StarBorder>
+
+</>
+
+
         ) : (
           <>
             <p className="code-instruction">

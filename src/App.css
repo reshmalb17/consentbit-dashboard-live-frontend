@@ -729,9 +729,14 @@ font-size: 14px;
 line-height: 100%;
 letter-spacing: -3%;
 padding-top: 8px;
+margin-top: 30px;
   margin-bottom: 39px;
 }
+.login-inbox-message{
+margin-top: 8px!important;
+  margin-bottom: 62px!important;
 
+}
 .login-link {
   display: inline-block;
   padding: 12px 24px;
@@ -793,6 +798,10 @@ max-width: unset;
 
 }
 @media (max-width: 768px) {
+  .login-link-button{
+    font-size: 14px;
+
+  }
   .domain-input-wrapper{
     max-width: 300px;
   }
