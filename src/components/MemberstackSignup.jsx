@@ -172,7 +172,7 @@ export default function SignupPrompt({ setLoginScreen }) {
 
           </form>
 
-           <StarBorder color="#0061FF" thickness={1} speed='4s'>
+           <StarBorder color="#0061FF" thickness={1} speed='2s'>
   <span style={{ color: '#262E84', fontSize: '16px',display:"flex",justifyContent:"space-between" }}>
    Already have an account?{' '}
     <button
