@@ -1577,7 +1577,7 @@ if (activeTab === "Not Assigned") {
                     Transferring license...
                   </>
                 ) : (
-                  'Transfer License to new site'
+                  'Transfer License'
                 )}
               </button>
             </div>
