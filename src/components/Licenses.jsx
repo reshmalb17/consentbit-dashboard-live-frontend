@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 import { useNotification } from '../hooks/useNotification';
-import { cancelSubscription, activateLicense,getLicensesStatus } from '../services/api';
+import { cancelSubscription, activateLicense,getLicensesStatus,transferLicense } from '../services/api';
 import { useQueryClient } from '@tanstack/react-query';
 import { queryKeys } from '../hooks/useDashboardQueries';
 import { useMemberstack } from '../hooks/useMemberstack';
@@ -19,6 +19,9 @@ export default function Licenses({ licenses }) {
   const [copiedKey, setCopiedKey] = useState(null);
   const [isCancelling, setIsCancelling] = useState(false);
   const [isActivatingLicense, setActivatingLicense] = useState(false);
+  const [transferModal, setTransferModal] = useState(null);
+  const [isTransferringLicense, setIsTransferringLicense] = useState(false);
+
 
   // Queue polling state
   const [isQueuePolling, setIsQueuePolling] = useState(false);
@@ -311,7 +314,7 @@ const isActivated =
         })
       : [];
   // Close context menu when clicking outside
-  console.log('Display Licenses:', displayLicenses);
+  // console.log('Display Licenses:', displayLicenses);
   useEffect(() => {
     const handleClickOutside = (event) => {
       if (contextMenuRef.current && !contextMenuRef.current.contains(event.target)) {
@@ -359,6 +362,13 @@ const isActivated =
     setCancelModal({ subscriptionId, siteDomain });
     setContextMenu(null);
   };
+const handleOpenTransferModal = (licenseIdOrKey, siteDomain) => {
+  setTransferModal({ licenseId: licenseIdOrKey, siteDomain });
+  setDomainInput(siteDomain || '');
+  setDomainError('');
+  setContextMenu(null);
+};
+
 
   const handleCloseCancelModal = () => {
     if (isCancelling) return; // Prevent closing during cancellation
@@ -553,6 +563,11 @@ const handleContextMenu = (e, licenseId) => {
 
   const handleCloseActivateModal = () => {
     setActivateModal(null);
+    setDomainInput('');
+    setDomainError('');
+  };
+   const handleCloseTransferModal = () => {
+    setTransferModal(null);
     setDomainInput('');
     setDomainError('');
   };
@@ -784,8 +799,81 @@ const handleContextMenu = (e, licenseId) => {
     }
   };
 
+const handleTransferSubmit = async () => {
+  if (isTransferringLicense) return;
+  if (!transferModal?.licenseId) {
+    showError('License ID not found');
+    return;
+  }
+
+  const isValid = await validateDomain(domainInput);
+  if (!isValid) return;
+
+  const domainToActivate = domainInput.trim();
+  const licenseId = transferModal.licenseId;
+
+  setIsTransferringLicense(true);
+
+  // Optimistic update
+  queryClient.setQueryData(queryKeys.licenses(userEmail), (oldData) => {
+    if (!oldData) return oldData;
+    const updatedLicenses = oldData.licenses?.map((lic) => {
+      const matchId =
+        lic.id === licenseId ||
+        lic.licensekey === licenseId ||
+        lic.licenseKey === licenseId;
+      if (matchId) {
+        return {
+          ...lic,
+          usedsitedomain: domainToActivate,
+          sitedomain: domainToActivate,
+          status: 'active',
+        };
+      }
+      return lic;
+    });
+    return { ...oldData, licenses: updatedLicenses };
+  });
+
+  try {
+    const response = await transferLicense(licenseId, domainToActivate, userEmail);
+
+    if (response.success && !response.error) {
+      showSuccess(`License transferred to ${domainToActivate}`);
+
+      // ✅ REFETCH to get actual updated data from backend
+      await Promise.all([
+        queryClient.refetchQueries({
+          queryKey: queryKeys.licenses(userEmail),
+          type: 'active',
+        }),
+        queryClient.refetchQueries({
+          queryKey: queryKeys.dashboard(userEmail),
+          type: 'active',
+        }),
+      ]);
+
+      handleCloseTransferModal();
+    } else {
+      // Revert optimistic update on error
+      await queryClient.refetchQueries({
+        queryKey: queryKeys.licenses(userEmail),
+      });
+      showError(response.message || response.error || 'Failed to transfer license');
+    }
+  } catch (err) {
+    // Revert optimistic update on error
+    await queryClient.refetchQueries({
+      queryKey: queryKeys.licenses(userEmail),
+    });
+    showError(`Failed to transfer license: ${err?.message || 'Unknown error'}`);
+  } finally {
+    setIsTransferringLicense(false);
+  }
+};
+
   // Filter licenses
-  console.log('Active Tab:', activeTab);
+  // console.log('Active Tab:', activeTab);
   const filteredLicenses = displayLicenses.filter((license) => {
 if (activeTab === "Not Assigned") {
   if (license.isActivated) return false;
@@ -1169,6 +1257,8 @@ if (activeTab === "Not Assigned") {
                               license.status !== 'Expired' &&
                               license.status !== 'Cancelling' &&
                               license.status !== 'inactive' && (
+                                <>
+                                
                                 <button
                                   className="context-menu-item context-menu-item-danger"
                                   onClick={() =>
@@ -1179,7 +1269,17 @@ if (activeTab === "Not Assigned") {
                                   }
                                 >
                                   <span>Cancel Subscription</span>
-                                </button>
+                                </button>                                 
+                           
+<button
+  className="context-menu-item context-menu-item-danger"
+  style={{color :"green"}}
+  onClick={() => handleOpenTransferModal(license.licenseKey || license.license_key || license.id, license.siteDomain)}
+>
+  <span>Transfer License</span>
+</button>
+
+                                </>
                               )}
                           </div>
                         )}
@@ -1383,6 +1483,108 @@ if (activeTab === "Not Assigned") {
           </div>
         </>
       )}
+
+        {transferModal !== null && (
+        <>
+          <div
+            className="modal-overlay"
+            onClick={isTransferringLicense ? undefined : handleCloseTransferModal}
+            style={{ cursor: isTransferringLicense  ? 'not-allowed' : 'pointer' }}
+          />
+          <div className="activate-modal">
+            <div className="activate-modal-header">
+              <h2 className="activate-modal-title">Transfer license key</h2>
+              <button
+                className="activate-modal-close"
+                onClick={isTransferringLicense ? undefined : handleCloseTransferModal}
+                title="Close"
+                disabled={isTransferringLicense}
+                style={{ opacity: isTransferringLicense ? 0.5 : 1, cursor: isTransferringLicense ? 'not-allowed' : 'pointer' }}
+              >
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  xmlns="http://www.w3.org/2000/svg"
+                >
+                  <path
+                    d="M15 5L5 15M5 5L15 15"
+                    stroke="#666"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              </button>
+            </div>
+            <div className="activate-modal-body">
+          {/* /* {isActivatingLicense && (
+              //  <div className="activate-modal-loading-overlay">
+                  Activating license...
+                </div>
+              )}*/ }
+              <input
+                type="text"
+                className={`activate-modal-input ${domainError ? 'error' : ''}`}
+               placeholder="Enter sitename"
+                value={domainInput}
+                onChange={handleDomainInputChange}
+                onBlur={() => {
+                  if (domainInput.trim()) {
+                    validateDomain(domainInput);
+                  }
+                }}
+                onKeyPress={(e) => e.key === 'Enter' && !isTransferringLicense && handleTransferSubmit()}
+                autoFocus
+                disabled={isTransferringLicense}
+                style={{
+                  opacity: isTransferringLicense ? 0.6 : 1,
+                  pointerEvents: isTransferringLicense ? 'none' : 'auto',
+                }}
+              />
+              {domainError && (
+                <div className="activate-modal-error">
+                  {domainError}
+                </div>
+              )}
+
+              <button
+                className={`activate-modal-submit ${isTransferringLicense ? 'transferring' : ''}`}
+                onClick={handleTransferSubmit}
+                disabled={isTransferringLicense}
+              >
+                {isTransferringLicense ? (
+                  <>
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      xmlns="http://www.w3.org/2000/svg"
+                      className="activate-spinner"
+                    >
+                      <circle
+                        cx="8"
+                        cy="8"
+                        r="7"
+                        stroke="#fff"
+                        strokeWidth="2"
+                        strokeDasharray="43.98"
+                        strokeDashoffset="10"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                    Transferring license...
+                  </>
+                ) : (
+                  'Transfer License to new site'
+                )}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
     </div>
   );
 }

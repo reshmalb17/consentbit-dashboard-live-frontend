@@ -9,6 +9,7 @@ import { cancelSubscription, getLicensesStatus } from "../services/api";
 import { useQueryClient } from "@tanstack/react-query";
 import { queryKeys } from "../hooks/useDashboardQueries";
 import { useMemberstack } from "../hooks/useMemberstack";
+import { transferLicense } from "../services/api";
 
 // Status color mapping
 const statusColors = {
@@ -39,13 +40,16 @@ export default function Dashboard({
   const contextMenuRef = useRef(null);
   const [isCancelling, setIsCancelling] = useState(false);
   const [cancelModal, setCancelModal] = useState(null);
+  const [isTransferringLicense, setIsTransferringLicense] = useState(false);
   
   // Queue polling state for license generation progress
   const [isQueuePolling, setIsQueuePolling] = useState(false);
   const [queueProgress, setQueueProgress] = useState(null);
   const queueIntervalIdRef = useRef(null);
   const queueStoppedRef = useRef(false);
-  
+  const [transferModal, setTransferModal] = useState(null);
+   const [domainInput, setDomainInput] = useState('');
+  const [domainError, setDomainError] = useState('');
   const { showSuccess, showError } = useNotification();
   const queryClient = useQueryClient();
   const { userEmail } = useMemberstack();
@@ -218,6 +222,14 @@ useEffect(() => {
     }
   };
 }, [userEmail, checkQueueStatus]);
+
+const handleOpenTransferModal = (licenseIdOrKey, siteDomain) => {
+  setTransferModal({ licenseId: licenseIdOrKey, siteDomain });
+  setDomainInput(siteDomain || '');
+  setDomainError('');
+  setContextMenu(null);
+};
+
 
 
 // const checkQueueStatus = useCallback(async () => {
@@ -739,7 +751,7 @@ if (createdAt) {
       })
       .slice(0, 20);
   }, [sites, subscriptions, licenses]);
-console.log('Recent Domains:', recentDomains);
+// console.log('Recent Domains:', recentDomains);
 
 
 const activeDomains = useMemo(() => {
@@ -747,7 +759,7 @@ const activeDomains = useMemo(() => {
     site => site.status !== "Cancelled" && site.status !== "Expired"
   );
 }, [recentDomains]);
-console.log('Active Domains:', activeDomains);
+// console.log('Active Domains:', activeDomains);
   // Filter domains based on search query and billing period
   const filteredDomains = useMemo(() => {
     let filtered = recentDomains;
@@ -778,7 +790,7 @@ console.log('Active Domains:', activeDomains);
     return filtered;
   }, [recentDomains, searchQuery, billingPeriodFilter]);
 
-console.log('Filtered Domains before adding license keys:', filteredDomains);
+// console.log('Filtered Domains before adding license keys:', filteredDomains);
 const updatedFilteredDomains = filteredDomains.map(domain => ({
   ...domain,
   licenseKey: licenseMap.get(domain.subscriptionId) || null,
@@ -888,6 +900,85 @@ const updatedFilteredDomains = filteredDomains.map(domain => ({
     setCancelModal({ subscriptionId, domainName, siteDomain });
     setContextMenu(null);
   };
+     const handleCloseTransferModal = () => {
+    setTransferModal(null);
+    setDomainInput('');
+    setDomainError('');
+  };
+
+  const handleTransferSubmit = async () => {
+    if (isTransferringLicense) return;
+    if (!transferModal?.licenseId) {
+      showError('License ID not found');
+      return;
+    }
+  
+    const isValid = await validateDomain(domainInput);
+    if (!isValid) return;
+  
+    const domainToActivate = domainInput.trim();
+    const licenseId = transferModal.licenseId;
+  
+    setIsTransferringLicense(true);
+  
+    // Optimistic update
+    queryClient.setQueryData(queryKeys.licenses(userEmail), (oldData) => {
+      if (!oldData) return oldData;
+      const updatedLicenses = oldData.licenses?.map((lic) => {
+        const matchId =
+          lic.id === licenseId ||
+          lic.licensekey === licenseId ||
+          lic.licenseKey === licenseId;
+        if (matchId) {
+          return {
+            ...lic,
+            usedsitedomain: domainToActivate,
+            sitedomain: domainToActivate,
+            status: 'active',
+          };
+        }
+        return lic;
+      });
+      return { ...oldData, licenses: updatedLicenses };
+    });
+  
+    try {
+      const response = await transferLicense(licenseId, domainToActivate, userEmail);
+  
+      if (response.success && !response.error) {
+        showSuccess(`License transferred to ${domainToActivate}`);
+  
+        // ✅ REFETCH to get actual updated data from backend
+        await Promise.all([
+          queryClient.refetchQueries({
+            queryKey: queryKeys.licenses(userEmail),
+            type: 'active',
+          }),
+          queryClient.refetchQueries({
+            queryKey: queryKeys.dashboard(userEmail),
+            type: 'active',
+          }),
+        ]);
+  
+        handleCloseTransferModal();
+      } else {
+        // Revert optimistic update on error
+        await queryClient.refetchQueries({
+          queryKey: queryKeys.licenses(userEmail),
+        });
+        showError(response.message || response.error || 'Failed to transfer license');
+      }
+    } catch (err) {
+      // Revert optimistic update on error
+      await queryClient.refetchQueries({
+        queryKey: queryKeys.licenses(userEmail),
+      });
+      showError(`Failed to transfer license: ${err?.message || 'Unknown error'}`);
+    } finally {
+      setIsTransferringLicense(false);
+    }
+  };
+  
 
   const handleCloseCancelModal = () => {
     if (isCancelling) return; // Prevent closing during cancellation
@@ -1146,6 +1237,79 @@ const updatedFilteredDomains = filteredDomains.map(domain => ({
     } finally {
       setIsCancelling(false);
     }
+  };
+  const handleDomainInputChange = (e) => {
+    const value = e.target.value;
+    setDomainInput(value);
+    
+    // Clear error when user starts typing
+    if (domainError) {
+      setDomainError('');
+    }
+  };
+    const validateDomain = async (domain) => {
+    const trimmedDomain = domain.trim();
+    
+    // Check if empty
+    if (!trimmedDomain) {
+      setDomainError('Please enter a domain');
+      return false;
+    }
+
+    // // Check pattern
+    // if (!validateDomainPattern(trimmedDomain)) {
+    //   setDomainError('Domain must be in the format: www.sitename.domain (e.g., www.example.com)');
+    //   return false;
+    // }
+
+    // Check if already activated
+    if (checkDomainAlreadyActivated(trimmedDomain)) {
+      setDomainError('This domain is already activated. Please use a different domain.');
+      return false;
+    }
+
+    setDomainError('');
+    return true;
+  };
+    const checkDomainAlreadyActivated = (domain) => {
+    const normalizedDomain = domain.trim().toLowerCase();
+    
+    // Check licenses prop
+    if (licenses && Array.isArray(licenses)) {
+      const foundInProps = licenses.some((lic) => {
+        const activatedDomain = (
+          lic.activated_for_site ||
+          lic.activatedForSite ||
+          lic.used_site_domain ||
+          lic.site_domain ||
+          ''
+        ).toLowerCase().trim();
+        
+        return activatedDomain === normalizedDomain && activatedDomain !== '';
+      });
+      
+      if (foundInProps) return true;
+    }
+    
+    // Also check query cache for latest data
+    const cachedData = queryClient.getQueryData(queryKeys.licenses(userEmail));
+    if (cachedData && cachedData.licenses && Array.isArray(cachedData.licenses)) {
+      const foundInCache = cachedData.licenses.some((lic) => {
+        const activatedDomain = (
+          lic.activated_for_site ||
+          lic.activatedForSite ||
+          lic.used_site_domain ||
+          lic.site_domain ||
+          ''
+        ).toLowerCase().trim();
+        
+        return activatedDomain === normalizedDomain && activatedDomain !== '';
+      });
+      
+      if (foundInCache) return true;
+    }
+    
+    return false;
   };
 
   return (
@@ -1448,11 +1612,7 @@ const updatedFilteredDomains = filteredDomains.map(domain => ({
                             <div
                               ref={contextMenuRef}
                               className="license-context-menu"
-                              style={{
-                                position: "fixed",
-                                top: contextMenu.top,
-                                left: contextMenu.left,
-                              }}
+                              style={{ position: "absolute", top: "28px", right: "0px", }}
                             >
                               <button
                                 className="context-menu-item context-menu-item-danger"
@@ -1467,6 +1627,21 @@ const updatedFilteredDomains = filteredDomains.map(domain => ({
                               >
                                 <span>Cancel Subscription</span>
                               </button>
+{/* <button
+  className="context-menu-item context-menu-item-danger"
+  style={{ color: 'green' }}
+  onClick={() =>
+    handleOpenTransferModal(
+      contextMenu.subscriptionId,        // or a real license id if you have it
+      contextMenu.siteDomain
+    )
+  }
+>
+  <span>Transfer License</span>
+</button> */}
+
+
+
                             </div>
                           )}
                         </>
@@ -1568,6 +1743,110 @@ const updatedFilteredDomains = filteredDomains.map(domain => ({
           </div>
         </>
       )}
+
+            {transferModal !== null && (
+        <>
+          <div
+            className="modal-overlay"
+            onClick={isTransferringLicense ? undefined : handleCloseTransferModal}
+            style={{ cursor: isTransferringLicense  ? 'not-allowed' : 'pointer' }}
+          />
+          <div className="activate-modal">
+            <div className="activate-modal-header">
+              <h2 className="activate-modal-title">Transfer license key</h2>
+              <button
+                className="activate-modal-close"
+                onClick={isTransferringLicense ? undefined : handleCloseTransferModal}
+                title="Close"
+                disabled={isTransferringLicense}
+                style={{ opacity: isTransferringLicense ? 0.5 : 1, cursor: isTransferringLicense ? 'not-allowed' : 'pointer' }}
+              >
+                <svg
+                  width="20"
+                  height="20"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  xmlns="http://www.w3.org/2000/svg"
+                >
+                  <path
+                    d="M15 5L5 15M5 5L15 15"
+                    stroke="#666"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                  />
+                </svg>
+              </button>
+            </div>
+            <div className="activate-modal-body">
+          {/* /* {isActivatingLicense && (
+              //  <div className="activate-modal-loading-overlay">
+                  Activating license...
+                </div>
+              )}*/ }
+              <input
+                type="text"
+                className={`activate-modal-input ${domainError ? 'error' : ''}`}
+               placeholder="Enter sitename"
+                value={domainInput}
+                onChange={handleDomainInputChange}
+                onBlur={() => {
+                  if (domainInput.trim()) {
+                    validateDomain(domainInput);
+                  }
+                }}
+                onKeyPress={(e) => e.key === 'Enter' && !isTransferringLicense && handleTransferSubmit()}
+                autoFocus
+                disabled={isTransferringLicense}
+                style={{
+                  opacity: isTransferringLicense ? 0.6 : 1,
+                  pointerEvents: isTransferringLicense ? 'none' : 'auto',
+                }}
+              />
+              {domainError && (
+                <div className="activate-modal-error">
+                  {domainError}
+                </div>
+              )}
+
+              <button
+                className={`activate-modal-submit ${isTransferringLicense ? 'transferring' : ''}`}
+                onClick={handleTransferSubmit}
+                disabled={isTransferringLicense}
+              >
+                {isTransferringLicense ? (
+                  <>
+                    <svg
+                      width="16"
+                      height="16"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      xmlns="http://www.w3.org/2000/svg"
+                      className="activate-spinner"
+                    >
+                      <circle
+                        cx="8"
+                        cy="8"
+                        r="7"
+                        stroke="#fff"
+                        strokeWidth="2"
+                        strokeDasharray="43.98"
+                        strokeDashoffset="10"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                    Transferring license...
+                  </>
+                ) : (
+                  'Transfer License to new site'
+                )}
+              </button>
+            </div>
+          </div>
+        </>
+      )}
+
     </div>
+
+    
   );
 }

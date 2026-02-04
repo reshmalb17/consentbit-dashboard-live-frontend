@@ -320,6 +320,49 @@ export async function activateLicense(licenseKey, siteDomain, email = null) {
   }
 }
 
+
+export async function transferLicense(licenseKey, siteDomain, email = null) {
+  const body = {
+    license_key: licenseKey,
+    site_domain: siteDomain
+  };
+
+  if (email) {
+    body.email = email;
+  }
+ const url = `${API_BASE}/transfer-license`;
+  try {
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      credentials: 'include'
+    });
+
+    let data;
+
+    // Try parsing JSON safely
+    const text = await response.text();
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch (jsonErr) {
+      console.error('Failed to parse JSON response:', text);
+      data = { error: 'invalid_response', message: 'Server returned invalid JSON' };
+    }
+
+    if (!response.ok) {
+      console.error('License activation failed:', data);
+      return data;
+    }
+
+    return data;
+
+  } catch (err) {
+    console.error('Error activating license:', err);
+    return { error: 'network_error', message: err.message };
+  }
+}
+
 export async function cancelSubscription(email = null, site = null, subscriptionId = null) {
   try {
     const body = { site };
